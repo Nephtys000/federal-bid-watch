@@ -1,0 +1,213 @@
+{
+  "name": "Prioritize federal bid deadline changes from BidWindow reports",
+  "description": "Compare UTC offsets and flag earlier response deadlines from supplied SAM.gov notice reports.",
+  "nodes": [
+    {
+      "name": "Manual test",
+      "id": "c93b13b2-47ef-4bd1-b15c-e84d228da93f",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        100
+      ],
+      "parameters": {}
+    },
+    {
+      "name": "Fictional bids",
+      "id": "0cd01326-a534-45ed-b63b-b227ddd7d82a",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        280,
+        100
+      ],
+      "parameters": {
+        "jsCode": "// Rolling example: noon at UTC-05:00 is 17:00 UTC.\nconst now = Date.now();\nconst day = n => new Date(now+n*86400000).toISOString().slice(0,10);\nconst base = {department:'Example Department',status:'Verify on SAM.gov'};\nreturn [{json:{rows:[\n {...base,solicitation:'EX-1',change:'Due sooner',previousDeadline:day(3)+'T12:00:00-05:00',deadlineUTC:day(3)+'T15:00:00Z'},\n {...base,solicitation:'EX-2',change:'Left screen',status:'Off screen: absent',deadlineUTC:null},\n {...base,solicitation:'EX-3',change:'New to screen',deadlineUTC:day(8)+'T15:00:00Z'},\n {...base,solicitation:'EX-4',change:'Extended',previousDeadline:day(4)+'T10:00:00Z',deadlineUTC:day(5)+'T10:00:00Z'},\n {...base,solicitation:'EX-5',change:'Unchanged',deadlineUTC:day(6)+'T10:00:00Z'}\n]}}];"
+      }
+    },
+    {
+      "name": "Prioritize deadline changes",
+      "id": "13517096-6dc7-472e-ac6f-91dbdad5ea6b",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        790,
+        100
+      ],
+      "parameters": {
+        "jsCode": "const rows=$input.all().flatMap(item=>item.json.rows ?? [item.json]);\nfunction instant(value){\n  if(typeof value !== 'string'||!/(Z|[+-]\\d{2}:\\d{2})$/i.test(value))return NaN;\n  return Date.parse(value);\n}\nreturn rows.filter(r=>r.conflict||r.change!=='Unchanged').map(r=>{\n  const due=instant(r.deadlineUTC),prev=instant(r.previousDeadline);\n  let priority=3,action='Check manually';\n  if(r.conflict){action='Check conflicting versions'}else if(r.status==='Verify on SAM.gov'&&due>Date.now()&&['Initial','Revised','Extended','New to screen','Due sooner'].includes(r.change)){\n    if(!r.solicitation || (r.previousDeadline && !Number.isFinite(prev))){action='Check missing ID or invalid prior date'}\n    else if(prev>due){priority=0;action='Earlier by '+((prev-due)/60000)+' minutes'}\n    else if(r.change==='Due sooner'){action='Verify prior cutoff'}\n    else if(prev<due||r.change==='Extended'){priority=2;action='Verify extension'}\n    else{priority=1;action=r.change}\n  }\n  return {json:{...r,priority,action}};\n}).sort((a,b)=>a.json.priority-b.json.priority||instant(a.json.deadlineUTC)-instant(b.json.deadlineUTC));"
+      }
+    },
+    {
+      "id": "1b1af169-d0e0-48b6-b229-dd2c6bfe4a2f",
+      "name": "Instructions",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -700,
+        -240
+      ],
+      "parameters": {
+        "width": 640,
+        "height": 930,
+        "color": 1,
+        "content": "### How it works\nProposal teams can sort federal bid changes before deciding which solicitations to review. A manual run generates five fictional notices. Exact duplicates with matching department and solicitation collapse. Conflicting versions go to manual review. The ranking step compares timestamps across UTC offsets and skips unchanged rows. It returns one item per remaining notice, sorted by priority and then deadline.\n\n### Setup\n1. Click **Execute workflow**. No account, external requests or credentials are needed for this example.\n2. Open **Prioritize deadline changes**. EX-1 should appear first because its deadline moved forward by 120 minutes. EX-3 is new, EX-4 was extended and EX-2 needs manual review. EX-5 is unchanged and is omitted.\n3. For real data, replace **Fictional bids** with your upstream BidWindow JSON report containing a rows array, or pass individual dataset items. Supply department, solicitation, change, status, deadlineUTC and previousDeadline. Use ISO timestamps with explicit offsets. Active candidates use the status \"Verify on SAM.gov\".\n\n4. Open Summarize review workload for counts and urgent IDs. Download bid-review.csv from the binary output of Download review queue. If every notice is unchanged, there is no output file.\n\n### Customization\nRoute priority 0 to urgent review, 1 to new or revised bids, 2 to extensions and 3 to manual checks. Missing, expired or ambiguous dates need verification. A removed listing does not prove cancellation. Check amendments and eligibility on SAM.gov. This workflow does not fetch live notices or submit bids."
+      }
+    },
+    {
+      "id": "4232b9f6-d130-40b7-b8ae-e37a612b8666",
+      "name": "Review queue",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -80
+      ],
+      "parameters": {
+        "color": 7,
+        "width": 1050,
+        "height": 410,
+        "content": "## Build a proposal review queue\nCompare deadlines with explicit time zones and flag ambiguous rows for a person to check."
+      }
+    },
+    {
+      "name": "Check duplicate solicitations",
+      "id": "b22d99a2-dca4-4ed7-8ff7-f17e0a4b055e",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        530,
+        100
+      ],
+      "parameters": {
+        "jsCode": "const groups=new Map();\nfor(const item of $input.all()){\n const rows=item.json.rows??[item.json];\n if(!Array.isArray(rows))throw Error('Provide a rows array or one item per notice.');\n for(const r of rows){\n  if(!r||typeof r!=='object')throw Error('A notice must be a JSON object.');\n  const fields=[r.department,r.solicitation].map(x=>String(x??'').trim().toUpperCase());\n  const key=fields.every(Boolean)?JSON.stringify(fields):'missing'+groups.size;\n  if(!groups.has(key))groups.set(key,new Map());\n  groups.get(key).set(JSON.stringify(r),r);\n }\n}\nreturn [...groups.values()].flatMap(group=>[...group.values()].map(r=>({json:{...r,conflict:group.size>1}})));"
+      }
+    },
+    {
+      "name": "Summarize review workload",
+      "id": "56ebad5c-86df-4d93-adc0-9c7f3f776c9a",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1110,
+        -90
+      ],
+      "parameters": {
+        "jsCode": "const rows=$input.all().map(i=>i.json);\nconst counts=[0,1,2,3].map(p=>rows.filter(r=>r.priority===p).length);\nreturn [{json:{totalRows:rows.length,urgent:counts[0],newOrRevised:counts[1],extended:counts[2],manual:counts[3],conflictingRows:rows.filter(r=>r.conflict).length,urgentIDs:rows.filter(r=>r.priority===0).map(r=>r.solicitation)}}];"
+      }
+    },
+    {
+      "name": "Prepare spreadsheet fields",
+      "id": "66d4899d-6ce8-467a-b447-2adc88fbe170",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1110,
+        220
+      ],
+      "parameters": {
+        "jsCode": "const columns=['priority','action','department','solicitation','title','change','deadlineUTC','previousDeadline','setAside','status','url'];\nfunction cell(x){\n const s=String(x??'').replace(/[\\t\\r\\n]/g,' ');\n return /^\\s*[=+@-]/.test(s)?\"'\"+s:s;\n}\nreturn $input.all().map(({json:r})=>({json:Object.fromEntries(columns.map(k=>[k,cell(r[k])]))}));"
+      }
+    },
+    {
+      "id": "2731616d-76d2-4ca5-a8a9-ad30500a3ff2",
+      "name": "Download review queue",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        1390,
+        220
+      ],
+      "parameters": {
+        "operation": "csv",
+        "options": {
+          "fileName": "bid-review.csv",
+          "headerRow": true
+        }
+      }
+    },
+    {
+      "id": "ab049312-e937-40cb-ba74-7382200690a6",
+      "name": "Output options",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1030,
+        -240
+      ],
+      "parameters": {
+        "width": 610,
+        "height": 690,
+        "color": 7,
+        "content": "## Review workload and export\nCheck urgent IDs above. The lower branch selects spreadsheet columns, prefixes formula-like text and creates a CSV for the proposal team."
+      }
+    }
+  ],
+  "connections": {
+    "Manual test": {
+      "main": [
+        [
+          {
+            "node": "Fictional bids",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fictional bids": {
+      "main": [
+        [
+          {
+            "node": "Check duplicate solicitations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check duplicate solicitations": {
+      "main": [
+        [
+          {
+            "node": "Prioritize deadline changes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prioritize deadline changes": {
+      "main": [
+        [
+          {
+            "node": "Summarize review workload",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Prepare spreadsheet fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare spreadsheet fields": {
+      "main": [
+        [
+          {
+            "node": "Download review queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
