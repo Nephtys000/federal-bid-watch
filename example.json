@@ -1,0 +1,4 @@
+{"example":"Fictional training data. Evaluate as of 2030-01-01T10:00:00Z.","rows":[
+{"solicitation":"EX-1","department":"Example Department","change":"Due sooner","previousDeadline":"2030-01-03T12:00:00-05:00","deadlineUTC":"2030-01-03T15:00:00Z","status":"Verify on SAM.gov"},
+{"solicitation":"EX-2","department":"Example Department","change":"Left screen","deadlineUTC":null,"status":"Off screen: Absent from latest extract"},
+{"solicitation":"EX-3","department":"Example Department","change":"New to screen","deadlineUTC":"2030-01-08T15:00:00Z","status":"Verify on SAM.gov"}]}
