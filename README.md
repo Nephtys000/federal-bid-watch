@@ -10,6 +10,10 @@ Read [SKILL.md](SKILL.md) and give a compatible assistant the [fictional change 
 - EX-2 disappeared from the extract. Its cancellation is unconfirmed.
 - EX-3 is a newly qualifying notice. Check the original solicitation before deciding to bid.
 
+## Offline automation
+
+[Rank deadlines with Python](AUTOMATION.md) using an optional standalone script. It accepts a supplied export and needs no credentials.
+
 ## Install
 
 Review the skill first. With the Skills CLI in a project directory, run the following command and choose your assistant.
